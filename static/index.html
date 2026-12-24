@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>M4 Control Panel</title>
+<style>
+  :root{--bg:#0f1115;--panel:#181b22;--panel2:#1f232c;--line:#2a2f3a;--fg:#e6e9ef;
+        --mut:#9aa3b2;--acc:#35b3ff;--ok:#49d17a;--warn:#f0b24a;--bad:#f0675c;}
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+       background:var(--bg);color:var(--fg)}
+  header{display:flex;align-items:center;gap:14px;padding:12px 18px;border-bottom:1px solid var(--line);
+         background:var(--panel)}
+  header h1{font-size:15px;margin:0;font-weight:600}
+  .dev{font-size:12px;color:var(--mut)}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bad);margin-right:5px}
+  .dot.on{background:var(--ok)}
+  nav{display:flex;gap:4px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+  nav button{background:none;border:0;color:var(--mut);padding:7px 13px;border-radius:7px;cursor:pointer;font-size:13px}
+  nav button.active{background:var(--panel2);color:var(--fg)}
+  main{padding:18px;max-width:1100px;margin:0 auto}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+  .card h2{margin:0 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+  .kv{background:var(--panel2);border-radius:8px;padding:10px 12px}
+  .kv .k{font-size:11px;color:var(--mut);text-transform:uppercase}
+  .kv .v{font-size:18px;font-weight:600;margin-top:2px}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+  th{color:var(--mut);font-weight:500}
+  .tag{padding:1px 7px;border-radius:5px;font-size:11px;font-weight:600}
+  .t-sa{background:#16432a;color:var(--ok)} .t-nsa{background:#143a52;color:var(--acc)}
+  .t-4g{background:#3a3320;color:var(--warn)}
+  button.btn{background:var(--acc);border:0;color:#042030;font-weight:600;padding:8px 14px;border-radius:8px;cursor:pointer}
+  button.btn.sec{background:var(--panel2);color:var(--fg);border:1px solid var(--line)}
+  button.btn.danger{background:var(--bad);color:#2a0b08}
+  input,select{background:var(--panel2);border:1px solid var(--line);color:var(--fg);padding:7px 9px;border-radius:7px;font-size:13px}
+  label{display:block;font-size:12px;color:var(--mut);margin:8px 0 3px}
+  pre{background:#0b0d11;border:1px solid var(--line);border-radius:8px;padding:11px;overflow:auto;font-size:12px;max-height:340px}
+  img#shot{width:320px;max-width:100%;border:1px solid var(--line);border-radius:8px;image-rendering:pixelated;background:#000}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+  .mut{color:var(--mut)} .ok{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad)}
+  .pill{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;border:1px solid var(--line)}
+  .sw{display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none}
+  .sw .track{width:44px;height:25px;border-radius:13px;background:#3a3f4b;position:relative;transition:background .15s}
+  .sw.on .track{background:var(--ok)}
+  .sw .thumb{position:absolute;top:2px;left:2px;width:21px;height:21px;border-radius:50%;background:#fff;transition:left .15s}
+  .sw.on .thumb{left:21px}
+  .sw .lab{font-size:12px;font-weight:600;min-width:22px}
+  .sw.on .lab{color:var(--ok)} .sw .lab{color:var(--mut)}
+</style>
+</head>
+<body>
+<header>
+  <h1>M4 Control Panel</h1>
+  <span class="dev"><span id="dot" class="dot"></span><span id="dev">no device</span></span>
+  <span style="flex:1"></span>
+  <span class="dev" id="clock"></span>
+</header>
+<nav id="nav"></nav>
+<main id="main"></main>
+
+<script>
+const $=(s,e=document)=>e.querySelector(s); const h=(t,a={},...k)=>{const e=document.createElement(t);
+  if(t=='button'&&!('type'in a))e.type='button';
+  for(const[x,y]of Object.entries(a)){if(x=='class')e.className=y;else if(x=='html')e.innerHTML=y;
+  else if(x.startsWith('on'))e.addEventListener(x.slice(2),y);else e.setAttribute(x,y);}
+  k.flat().forEach(c=>e.append(c&&c.nodeType?c:document.createTextNode(c??'')));return e;};
+const api=async(u,o)=>{const r=await fetch(u,o);try{return await r.json()}catch{return{}}};
+const post=(u,b)=>api(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b||{})});
+
+const TABS=['Dashboard','Device Menu','Cellular / 5G','All Settings','WiFi & APN','VPN / Firewall','Raw console'];
+let tab='Dashboard';
+function renderNav(){const n=$('#nav');n.innerHTML='';TABS.forEach(t=>n.append(
+  h('button',{class:t==tab?'active':'',onclick:()=>{tab=t;render();}},t)));}
+
+async function pollDevice(){const d=await api('/api/devices');
+  $('#dev').textContent=d.serial||'no device';$('#dot').className='dot'+(d.serial?' on':'');}
+setInterval(()=>{$('#clock').textContent=new Date().toLocaleTimeString()},1000);
+setInterval(pollDevice,4000);pollDevice();
+
+function techTag(t){let c='t-4g';if(t&&t.includes('SA'))c='t-sa';else if(t&&t.includes('NSA'))c='t-nsa';
+  return h('span',{class:'tag '+c},t||'?');}
+
+// ---------------- Dashboard ----------------
+async function viewDashboard(m){
+  // self-test card — tells us exactly what's working
+  const hc=h('div',{class:'card'},h('h2',{},'Self-test'),h('div',{class:'grid',id:'health'},'running…'));
+  m.append(hc);
+  api('/api/health').then(hl=>{const g=$('#health');if(!g)return;g.innerHTML='';
+    const rows=[['Build',hl.version],
+      ['ADB device',hl.serial||'none'],
+      ['ADB working',hl.adb_ok?('yes ('+hl.adb_model+')'):('NO — '+(hl.adb_err||'no output'))],
+      ['Web admin',hl.web_logged_in?('logged in @ '+hl.web_base):(hl.web_base?('found '+hl.web_base+', not logged in'):'not connected')],
+      ['Reference loaded',(hl.catalog.adb+' adb / '+hl.catalog.web+' web')]];
+    rows.forEach(([k,v])=>g.append(h('div',{class:'kv'},h('div',{class:'k'},k),
+      h('div',{class:'v',style:'font-size:14px'},v))));});
+  const st=await api('/api/status'), cc=await api('/api/carrier');
+  const g=h('div',{class:'grid'});
+  const items=[['Operator',st.operator],['Tech',st.tech],['Band',st.band],
+    ['Carrier Agg',st.bw||'—'],['RSRP',st.rsrp?st.rsrp+' dBm':'—'],
+    ['SIM',(st.sim_operator||'?')+' / '+(st.sim_type||'?')],['MCC-MNC',st.mccmnc||'—']];
+  items.forEach(([k,v])=>g.append(h('div',{class:'kv'},h('div',{class:'k'},k),h('div',{class:'v'},v??'—'))));
+  const saPolicy=h('div',{class:'kv'},h('div',{class:'k'},'SA allowed (carrier)'),
+     h('div',{class:'v '+(cc.sa?'ok':'bad')},cc.sa?'Yes':'No'));
+  g.append(saPolicy);
+  m.append(h('div',{class:'card'},h('h2',{},'Live status'),g,
+    h('div',{class:'row',style:'margin-top:12px'},
+      h('button',{class:'btn',onclick:()=>render()},'Refresh'),
+      h('button',{class:'btn sec',id:'monbtn',onclick:toggleMon},'Start monitor'))));
+  const mt=h('div',{class:'card'},h('h2',{},'Live monitor'),
+     h('table',{},h('thead',{},h('tr',{},...['Time','Operator','Tech','Band','CA-BW','RSRP','SINR'].map(x=>h('th',{},x)))),
+     h('tbody',{id:'monbody'})));
+  m.append(mt); refreshMon();
+}
+let monTimer=null;
+async function toggleMon(){const r=await api('/api/monitor/rows');
+  if(r.on){await post('/api/monitor/stop');$('#monbtn').textContent='Start monitor';clearInterval(monTimer);}
+  else{await post('/api/monitor/start');$('#monbtn').textContent='Stop monitor';monTimer=setInterval(refreshMon,3000);}}
+async function refreshMon(){const b=$('#monbody');if(!b)return;const r=await api('/api/monitor/rows');
+  b.innerHTML='';r.rows.slice().reverse().forEach(s=>b.append(h('tr',{},
+    h('td',{},s.t||''),h('td',{},s.operator),h('td',{},techTag(s.tech)),h('td',{},s.band),
+    h('td',{},s.bw||''),h('td',{},s.rsrp||''),h('td',{},s.sinr||''))));
+  if($('#monbtn'))$('#monbtn').textContent=r.on?'Stop monitor':'Start monitor';}
+
+// ---------------- Cellular / 5G (EngineerMode) ----------------
+async function viewCellular(m){
+  m.append(h('div',{class:'card'},h('h2',{},'5G mode (EngineerMode · NR Configure)'),
+    h('p',{class:'mut'},'Reads/sets the modem SA/NSA switch (AT+E5GOPT) through the device’s own engineering screen. SA+NSA is additive and reversible. A change needs a reboot. No IMEI/RF commands are ever sent.'),
+    h('div',{class:'row'},
+      h('button',{class:'btn',onclick:async e=>{e.target.textContent='Opening…';const r=await post('/api/nr/open');showShot(r.shot);e.target.textContent='Open NR Configure';}},'Open NR Configure'),
+      h('button',{class:'btn sec',onclick:async()=>{const r=await api('/api/screenshot');showShot(r.shot);}},'Refresh screen'),
+      h('button',{class:'btn danger',onclick:async()=>{if(!confirm('Flip the SA switch on the NR Configure screen? This sends AT+E5GOPT and needs a reboot to apply. Make sure the SA toggle is visible first.'))return;const r=await post('/api/nr/toggle_sa');showShot(r.shot);alert(r.note||'Done — reboot to apply.');}},'Toggle SA switch')),
+    h('div',{style:'margin-top:12px'},h('img',{id:'shot',src:'/_shot.png?x='+Date.now(),alt:'device screen'})),
+    h('p',{class:'mut',id:'tapHint'},'Tip: click on the device image to tap that point (for navigating the tiny screen).')));
+  $('#shot').addEventListener('click',async ev=>{const r=ev.target.getBoundingClientRect();
+    const x=Math.round((ev.clientX-r.left)/r.width*320), y=Math.round((ev.clientY-r.top)/r.height*240);
+    const res=await post('/api/tap',{x,y});showShot(res.shot);});
+  m.append(h('div',{class:'card'},h('h2',{},'EngineerMode quick screens (one-click)'),
+    h('p',{class:'mut'},'Jump straight to a radio screen, then use click-to-tap on the image above to change values.'),
+    h('div',{class:'row'},
+      h('button',{class:'btn sec',onclick:async()=>{const r=await post('/api/em/macro',{name:'nr_configure'});showShot(r.shot);}},'NR Configure (SA/NSA)'),
+      h('button',{class:'btn sec',onclick:async()=>{const r=await post('/api/em/macro',{name:'network_selecting'});showShot(r.shot);}},'Network Selecting (operator / RAT)'),
+      h('button',{class:'btn sec',onclick:async()=>{const r=await post('/api/em/macro',{name:'band_mode'});showShot(r.shot);}},'Band Mode'))));
+}
+function showShot(u){if(u)$('#shot').src=u.startsWith('/')?u:u;}
+
+// ---------------- WiFi & APN (web API) ----------------
+let webReady=false;
+async function ensureWeb(m){
+  if(webReady)return true;
+  const card=h('div',{class:'card'},h('h2',{},'Connect to device admin'),
+    h('p',{class:'mut'},'The WiFi/APN/VPN/Device-Menu tabs use the M4’s web admin API (AndServer on port 8080). Enter the admin password (same as the web portal / device label). If auto-detect fails, set the URL manually — it’s your device gateway on :8080.'),
+    h('label',{},'Admin URL (leave blank to auto-detect)'),
+    h('input',{id:'burl',style:'width:100%;max-width:360px',placeholder:'http://192.168.76.1:8080'}),
+    h('div',{class:'row',style:'margin-top:8px'},
+      h('div',{},h('label',{},'Admin password'),h('input',{id:'pw',type:'password',placeholder:'admin password'})),
+      h('button',{class:'btn',onclick:async()=>{const r=await post('/api/web/login',{password:$('#pw').value,base:$('#burl').value.trim()});
+        if(r.logged_in){webReady=true;render();}
+        else alert('Login failed ('+(r.status||'')+').\n'+((r.body||r.error||'').slice(0,160))+'\n\nTip: if this shows a 404/HTML, the URL is wrong — try http://192.168.76.1:8080 or your gateway IP on :8080.');}},'Connect')));
+  m.append(card);return false;
+}
+async function viewWifi(m){ if(!await ensureWeb(m))return;
+  const cat=await api('/api/web/catalog');
+  // reads
+  const rc=h('div',{class:'card'},h('h2',{},'Status (read)'),h('div',{class:'row'}));
+  for(const[name,ep]of Object.entries(cat.reads)){rc.querySelector('.row').append(
+    h('button',{class:'btn sec',onclick:async()=>{const out=$('#webout');out.innerHTML='';
+      const r=await webRead(ep);out.append(h('h2',{},name),r.ok?renderData(r.j):h('p',{class:'bad'},r.err||'error'));}},name));}
+  rc.append(h('div',{id:'webout',style:'margin-top:10px'},h('p',{class:'mut'},'Click a status button…')));m.append(rc);
+  // hotspot form
+  const w=cat.writes.setHotspot;
+  const f=h('div',{class:'card'},h('h2',{},'WiFi hotspot (write)'));
+  const grid=h('div',{class:'grid'});w.forEach(p=>grid.append(h('div',{},h('label',{},p),h('input',{id:'hs_'+p}))));
+  f.append(grid,h('div',{style:'margin-top:10px'},h('button',{class:'btn',onclick:async()=>{
+    if(!confirm('Apply WiFi hotspot settings? Connected clients may drop.'))return;
+    const params={};w.forEach(p=>{const v=$('#hs_'+p).value;if(v)params[p]=v;});
+    const r=await post('/api/web/post',{ep:'/user/setHotspot',params});alert('HTTP '+r.status+'\n'+(r.body||'').slice(0,300));}},'Apply hotspot')));
+  m.append(f);
+  // APN form
+  const ap=cat.writes.addApn;
+  const af=h('div',{class:'card'},h('h2',{},'Add APN (write)'));
+  const ag=h('div',{class:'grid'});ap.forEach(p=>ag.append(h('div',{},h('label',{},p),h('input',{id:'apn_'+p}))));
+  af.append(ag,h('div',{style:'margin-top:10px'},h('button',{class:'btn',onclick:async()=>{
+    if(!confirm('Add this APN?'))return;const params={};ap.forEach(p=>{const v=$('#apn_'+p).value;if(v)params[p]=v;});
+    const r=await post('/api/web/post',{ep:'/user/addApn',params});alert('HTTP '+r.status+'\n'+(r.body||'').slice(0,300));}},'Add APN')));
+  m.append(af);
+}
+async function viewVpn(m){ if(!await ensureWeb(m))return;
+  const show=async(ep,title)=>{const out=$('#vpnout');out.innerHTML='';const r=await webRead(ep);
+    out.append(h('h2',{},title),r.ok?renderData(r.j):h('p',{class:'bad'},r.err||'error'));};
+  m.append(h('div',{class:'card'},h('h2',{},'VPN / Firewall / DMZ'),
+    h('div',{class:'row'},
+      h('button',{class:'btn sec',onclick:()=>show('/user/vpnList','VPN profiles')},'List VPNs'),
+      h('button',{class:'btn sec',onclick:()=>show('/user/getFirewallList','Firewall rules')},'List firewall'),
+      h('button',{class:'btn sec',onclick:()=>show('/user/getDmzList','DMZ rules')},'List DMZ')),
+    h('div',{id:'vpnout',style:'margin-top:12px'},'')));
+}
+// ---------------- Raw console ----------------
+async function viewRaw(m){
+  const cat=await api('/api/console/catalog');
+  // ADB
+  const acard=h('div',{class:'card'},h('h2',{},'ADB shell'),
+    h('p',{class:'mut'},'Runs on the M4 over USB. Identity/RF-destructive commands are blocked.'),
+    h('div',{class:'row'},h('input',{id:'acmd',style:'flex:1',placeholder:'e.g. dumpsys telephony.registry'}),
+      h('button',{class:'btn',onclick:async()=>{const r=await post('/api/adb/shell',{cmd:$('#acmd').value});
+        let t=r.out||'';if(!t)t='(no output)\n'+(r.err?('stderr: '+r.err+'\n'):'')+'exit code: '+(r.code)+'\n'+(r.argv||'');
+        $('#aout').textContent=t;}},'Run')));
+  acard.append(h('pre',{id:'aout',style:'margin-top:10px'},''));
+  // documented command table
+  const atbl=h('table',{},h('thead',{},h('tr',{},h('th',{},'Command'),h('th',{},'What it does'),h('th',{},''))),h('tbody'));
+  (cat.adb||[]).forEach(c=>atbl.querySelector('tbody').append(h('tr',{},
+    h('td',{},h('div',{},c.label),h('div',{class:'mut',style:'font-family:monospace;font-size:11px'},c.cmd)),
+    h('td',{class:'mut',style:'font-size:12px'},c.desc),
+    h('td',{},h('button',{class:'btn sec',onclick:()=>{$('#acmd').value=c.cmd;}},'Use')))));
+  acard.append(h('h2',{style:'margin-top:16px'},'ADB command reference'),atbl);
+  m.append(acard);
+  // Web API
+  const wcard=h('div',{class:'card'},h('h2',{},'Web API (raw)'),
+    h('div',{class:'row'},h('select',{id:'wmeth'},h('option',{},'GET'),h('option',{},'POST')),
+      h('input',{id:'wep',style:'flex:1',placeholder:'/user/getNetworkStatus'}),
+      h('input',{id:'wparams',style:'flex:1',placeholder:'POST params as k=v&k2=v2'}),
+      h('button',{class:'btn',onclick:sendWeb},'Send')));
+  wcard.append(h('div',{id:'wout',style:'margin-top:10px'},''));
+  const wtbl=h('table',{},h('thead',{},h('tr',{},h('th',{},'Endpoint'),h('th',{},'Params'),h('th',{},'What it does'),h('th',{},''))),h('tbody'));
+  (cat.web||[]).forEach(c=>wtbl.querySelector('tbody').append(h('tr',{},
+    h('td',{},h('span',{class:'tag '+(c.method=='GET'?'t-nsa':'t-4g')},c.method),' ',
+      h('span',{style:'font-family:monospace;font-size:11px'},c.ep)),
+    h('td',{class:'mut',style:'font-family:monospace;font-size:11px'},(c.params||[]).join(', ')||'—'),
+    h('td',{class:'mut',style:'font-size:12px'},c.desc),
+    h('td',{},h('button',{class:'btn sec',onclick:()=>{$('#wmeth').value=c.method;$('#wep').value=c.ep;
+      $('#wparams').value=(c.params||[]).map(p=>p+'=').join('&');}},'Use')))));
+  wcard.append(h('h2',{style:'margin-top:16px'},'Web API reference'),
+    h('p',{class:'mut',style:'font-size:12px'},'Needs admin login first (any Web tab). GET reads, POST writes.'),wtbl);
+  m.append(wcard);
+}
+async function sendWeb(){const ep=$('#wep').value, out=$('#wout'); out.innerHTML='';
+  let body,status;
+  if($('#wmeth').value=='GET'){const r=await webRead(ep);body=r.raw;status=r.status;
+    out.append(renderData(r.j));}
+  else{const params={};($('#wparams').value||'').split('&').forEach(kv=>{const[k,v]=kv.split('=');if(k)params[k]=v||'';});
+    const r=await post('/api/web/post',{ep,params});body=r.body;status=r.status;
+    out.append(renderData(unwrap(jget(r.body))??r.body));}
+  out.append(h('details',{style:'margin-top:8px'},h('summary',{class:'mut',style:'cursor:pointer;font-size:12px'},'Raw response ('+status+')'),
+    h('pre',{style:'margin-top:6px'},body||'')));}
+// ---------------- All Settings (friendly + raw) ----------------
+let setNs='global', setCache={}, rawOpen=false;
+async function putSetting(it, val){
+  if(it.warn && !confirm(it.warn+'\n\nContinue setting '+it.label+' → '+val+' ?'))return false;
+  const res=await post('/api/settings/put',{ns:it.ns,key:it.key,val:String(val)});
+  if(res&&res.note)alert(res.note);
+  return true;
+}
+function friendlyControl(it){
+  const v=(it.val==null||it.val==='null')?'':String(it.val);
+  if(it.type==='ro') return h('span',{class:'pill'},v||'—');
+  if(it.type==='bool'){let on=(v==='1');
+    const sw=h('span',{class:'sw'+(on?' on':''),title:it.ns+'/'+it.key},
+      h('span',{class:'track'},h('span',{class:'thumb'})),h('span',{class:'lab'},on?'On':'Off'));
+    sw.addEventListener('click',async()=>{const nv=on?'0':'1';if(await putSetting(it,nv)){on=!on;
+      sw.className='sw'+(on?' on':'');sw.querySelector('.lab').textContent=on?'On':'Off';it.val=nv;}});
+    return sw;}
+  if(it.type==='enum'){const sel=h('select',{onchange:async e=>{await putSetting(it,e.target.value);it.val=e.target.value;}});
+    let found=false;
+    it.options.forEach(([ov,ol])=>{const o=h('option',{value:ov},ol);if(ov===v){o.setAttribute('selected','');found=true;}sel.append(o);});
+    if(!found&&v!==''){const o=h('option',{value:v},v+' (current)');o.setAttribute('selected','');sel.append(o);}
+    return sel;}
+  // int / text
+  const inp=h('input',{value:v,style:'width:140px'});
+  return h('span',{},inp,' ',h('button',{class:'btn sec',onclick:async()=>{if(await putSetting(it,inp.value))render();}},'Save'));
+}
+async function viewSettings(m){
+  const fr=await api('/api/settings/friendly');
+  (fr.groups||[]).forEach(g=>{
+    const card=h('div',{class:'card'},h('h2',{},g.name));
+    g.items.forEach(it=>{
+      card.append(h('div',{class:'row',style:'justify-content:space-between;border-bottom:1px solid var(--line);padding:9px 0'},
+        h('div',{style:'max-width:62%'},h('div',{},it.label),
+          it.desc?h('div',{class:'mut',style:'font-size:12px;margin-top:2px'},it.desc):''),
+        friendlyControl(it)));
+    });
+    m.append(card);
+  });
+  // Advanced raw
+  const adv=h('div',{class:'card'});
+  adv.append(h('div',{class:'row',style:'justify-content:space-between'},
+    h('h2',{style:'margin:0'},'Advanced — all raw settings'),
+    h('button',{class:'btn sec',onclick:()=>{rawOpen=!rawOpen;render();}},rawOpen?'Hide':'Show')));
+  if(rawOpen){
+    adv.append(h('div',{class:'row',style:'margin-top:10px'},
+      ...['global','system','secure'].map(ns=>h('button',{class:'btn '+(ns==setNs?'':'sec'),
+        onclick:()=>{setNs=ns;render();}},ns)),
+      h('input',{id:'sfind',placeholder:'filter keys…',style:'flex:1',oninput:drawSettings})));
+    adv.append(h('table',{},h('thead',{},h('tr',{},h('th',{},'Key'),h('th',{},'Value'),h('th',{},''))),h('tbody',{id:'sbody'})));
+    const r=await api('/api/settings/list?ns='+setNs);setCache=r.items||{};
+  }
+  m.append(adv);
+  if(rawOpen)drawSettings();
+}
+function drawSettings(){const b=$('#sbody');if(!b)return;const f=($('#sfind')?.value||'').toLowerCase();
+  b.innerHTML='';Object.entries(setCache).sort().forEach(([k,v])=>{
+    if(f&&!k.toLowerCase().includes(f)&&!(v||'').toLowerCase().includes(f))return;
+    const inp=h('input',{value:v,style:'width:100%'});
+    b.append(h('tr',{},h('td',{style:'font-family:monospace;font-size:12px'},k),
+      h('td',{},inp),
+      h('td',{},h('button',{class:'btn sec',onclick:async()=>{
+        if(!confirm('Set '+setNs+'/'+k+' = '+inp.value+' ?'))return;
+        const res=await post('/api/settings/put',{ns:setNs,key:k,val:inp.value});
+        setCache[k]=res.new;inp.value=res.new;if(res.note)alert(res.note);}},'Save'))));
+  });}
+
+// ---------------- Device Menu (portal-style, full-function) ----------------
+const DM_SECTIONS=['Network Status','SIM','WiFi','APN Profile','eSIM Profile','VPN','DMZ & Firewall','WhiteList / BlackList','Firmware','Admin','System (Android)','5G / EngineerMode'];
+let dmSel='Network Status';
+function jget(body){try{return JSON.parse(body);}catch{return null;}}
+function unwrap(j){ // AndServer often wraps as {code,data} / {result}
+  if(j&&typeof j=='object'){ if('data'in j)return j.data; if('result'in j)return j.result; if('list'in j)return j.list; }
+  return j;
+}
+const NICE={my_number:'My Number',number:'My Number',network_name:'Network Name',operator:'Operator',
+  network_type:'Network Type',rsrp:'RSRP',rssi:'RSSI',sinr:'SINR',band:'Band',cellid:'Cell ID',cell_id:'Cell ID',
+  profilename:'Profile Name',name:'Profile Name',apn:'APN',iptype:'IP Type',ip_type:'IP Type',user:'Username',
+  username:'Username',protocol:'Protocol',type:'Type',ssid:'SSID',security:'Security'};
+function lbl(k){return NICE[k]||k.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase());}
+
+async function viewDeviceMenu(m){
+  if(!await ensureWeb(m))return;
+  const wrap=h('div',{class:'row',style:'align-items:flex-start;gap:16px'});
+  const side=h('div',{style:'min-width:180px'});
+  DM_SECTIONS.forEach(s=>side.append(h('button',{class:'btn '+(s==dmSel?'':'sec'),style:'display:block;width:100%;text-align:left;margin:4px 0',
+    onclick:()=>{dmSel=s;render();}},s)));
+  const panel=h('div',{class:'card',style:'flex:1;min-height:320px'},h('div',{id:'dmp'}));
+  wrap.append(side,panel);m.append(wrap);
+  drawSection();
+}
+async function webRead(ep){ // GET, auto-retry POST on 405; unwrap {data}
+  let r=await api('/api/web/get?ep='+encodeURIComponent(ep));
+  let j=jget(r.body);
+  const needPost=r.status===405||(j&&(j.errorCode===405||/not supported/i.test(j.errorMsg||'')));
+  if(needPost){r=await post('/api/web/post',{ep,params:{}});}
+  j=jget(r.body);
+  const ok=!(j&&j.isSuccess===false);
+  return {j:unwrap(j),raw:r.body,status:r.status,ok,err:(j&&j.errorMsg)||''};
+}
+async function dmGet(ep){return webRead(ep);}
+// Universal pretty renderer: object -> card grid + nested tables; array -> table
+function renderData(obj){
+  if(obj==null||obj==='') return h('p',{class:'mut'},'—');
+  if(Array.isArray(obj)){
+    if(!obj.length) return h('p',{class:'mut'},'(none)');
+    if(typeof obj[0]==='object'){
+      const cols=[...new Set(obj.flatMap(r=>Object.keys(r)))].filter(k=>obj.some(r=>r[k]==null||typeof r[k]!='object'));
+      const t=h('table',{},h('thead',{},h('tr',{},...cols.map(c=>h('th',{},lbl(c))))),h('tbody'));
+      obj.forEach(r=>t.querySelector('tbody').append(h('tr',{},...cols.map(c=>h('td',{},String(r[c]??'—'))))));
+      return t;
+    }
+    return h('div',{},...obj.map(x=>h('span',{class:'pill',style:'margin:3px'},String(x))));
+  }
+  if(typeof obj==='object'){
+    const scal={},nest=[];
+    Object.entries(obj).forEach(([k,v])=>{(v&&typeof v==='object')?nest.push([k,v]):scal[k]=v;});
+    const frag=h('div',{});
+    if(Object.keys(scal).length)frag.append(cardGrid(scal));
+    nest.forEach(([k,v])=>{frag.append(h('h2',{style:'margin:14px 0 6px'},lbl(k)));frag.append(renderData(v));});
+    return frag;
+  }
+  return h('div',{},String(obj));
+}
+async function dmPost(ep,params){const r=await post('/api/web/post',{ep,params});return {j:unwrap(jget(r.body)),raw:r.body,status:r.status};}
+
+async function drawSection(){const p=$('#dmp');if(!p)return;p.innerHTML='';const s=dmSel;
+  p.append(h('h2',{},s));
+  if(s=='Network Status') return dmNetwork(p);
+  if(s=='SIM') return dmSim(p);
+  if(s=='WiFi') return dmWifi(p);
+  if(s=='APN Profile') return dmApn(p);
+  if(s=='eSIM Profile') return dmList(p,'/user/esimList','eSIM profiles');
+  if(s=='VPN') return dmList(p,'/user/vpnList','VPN profiles');
+  if(s=='DMZ & Firewall') return dmDmzFw(p);
+  if(s=='WhiteList / BlackList') return dmBlack(p);
+  if(s=='Firmware') return dmFirmware(p);
+  if(s=='Admin') return dmAdmin(p);
+  if(s=='System (Android)') return dmSystem(p);
+  if(s=='5G / EngineerMode') return dmEngineer(p);
+}
+function cardGrid(obj){const g=h('div',{class:'grid'});
+  Object.entries(obj||{}).forEach(([k,v])=>{if(v&&typeof v=='object')return;
+    g.append(h('div',{class:'kv'},h('div',{class:'k'},lbl(k)),h('div',{class:'v'},String(v??'—'))));});
+  return g;}
+
+async function dmNetwork(p){const r=await dmGet('/user/getNetworkStatus');
+  p.append(renderData(r.j));
+  p.append(h('button',{class:'btn sec',style:'margin-top:12px',onclick:()=>drawSection()},'Refresh'));}
+
+async function dmSim(p){
+  const st=await dmGet('/user/getSimType');
+  if(st.j&&typeof st.j=='object')p.append(cardGrid(st.j));
+  const extra={};
+  const hs=await dmGet('/user/hasSimCard');extra['Has SIM']=typeof hs.j=='object'?JSON.stringify(hs.j):hs.j;
+  const so=await dmGet('/user/showSimo');extra['SIMO']=typeof so.j=='object'?JSON.stringify(so.j):so.j;
+  p.append(cardGrid(extra));}
+
+async function dmWifi(p){const r=await dmGet('/user/gethotspot');const d=r.j||{};
+  const fields=Object.keys(d).length?d:{ssid:'',password:'',security2g:'',ssid5g:'',password5g:''};
+  const g=h('div',{class:'grid'});
+  Object.entries(fields).forEach(([k,v])=>{if(v&&typeof v=='object')return;
+    g.append(h('div',{},h('label',{},lbl(k)),h('input',{id:'wf_'+k,value:v??''})));});
+  p.append(g,h('div',{style:'margin-top:12px'},h('button',{class:'btn',onclick:async()=>{
+    if(!confirm('Apply WiFi settings? Clients will reconnect.'))return;
+    const params={};Object.keys(fields).forEach(k=>{const el=$('#wf_'+k);if(el&&el.value!=='')params[k]=el.value;});
+    const r=await dmPost('/user/setHotspot',params);alert('HTTP '+r.status+'\n'+(r.raw||'').slice(0,200));}},'Apply WiFi')));}
+
+async function dmApn(p){const r=await dmGet('/user/getApnList');let rows=r.j;
+  if(rows&&!Array.isArray(rows)&&Array.isArray(rows.apnList))rows=rows.apnList;
+  if(!Array.isArray(rows)){p.append(h('pre',{},r.raw||'no data'));return;}
+  const keyOf=row=>row.key??row.id??row.index??row.profilename??row.name;
+  const cols=rows.length?Object.keys(rows[0]).filter(k=>typeof rows[0][k]!='object'):[];
+  const tbl=h('table',{},h('thead',{},h('tr',{},h('th',{},'Active'),...cols.map(c=>h('th',{},lbl(c))),h('th',{},'Actions'))),h('tbody'));
+  rows.forEach(row=>{const k=keyOf(row);
+    tbl.querySelector('tbody').append(h('tr',{},
+      h('td',{},h('button',{class:'btn sec',title:'Set active',onclick:async()=>{
+        const r=await dmPost('/user/switchApn',{key:k});alert('Switch APN: HTTP '+r.status);drawSection();}},'●')),
+      ...cols.map(c=>h('td',{},String(row[c]??'—'))),
+      h('td',{},h('button',{class:'btn danger',onclick:async()=>{if(!confirm('Delete APN "'+(row.profilename||row.name||k)+'"?'))return;
+        const r=await dmPost('/user/delapn',{key:k});alert('Delete: HTTP '+r.status);drawSection();}},'Delete'))));
+  });
+  p.append(tbl,h('div',{class:'row',style:'margin-top:12px'},
+    h('button',{class:'btn',onclick:()=>apnAddForm(p)},'+ Add APN'),
+    h('button',{class:'btn sec',onclick:async()=>{if(!confirm('Restore default APN profiles?'))return;
+      const r=await dmPost('/user/apnRestore',{});alert('Restore: HTTP '+r.status);drawSection();}},'Restore')));}
+function apnAddForm(p){const ps=['profilename','apn','type','protocol','iptype','user','password'];
+  const g=h('div',{class:'grid'});ps.forEach(x=>g.append(h('div',{},h('label',{},lbl(x)),h('input',{id:'na_'+x}))));
+  const box=h('div',{class:'card',style:'margin-top:12px'},h('h2',{},'Add APN'),g,
+    h('button',{class:'btn',style:'margin-top:10px',onclick:async()=>{const params={};ps.forEach(x=>{const v=$('#na_'+x).value;if(v)params[x]=v;});
+      const r=await dmPost('/user/addApn',params);alert('Add APN: HTTP '+r.status+'\n'+(r.raw||'').slice(0,160));drawSection();}},'Create'));
+  p.append(box);}
+
+async function dmList(p,ep,title){const r=await dmGet(ep);let rows=r.j;
+  if(rows&&!Array.isArray(rows))rows=rows.list||rows.data||[];
+  if(!Array.isArray(rows)||!rows.length){p.append(h('p',{class:'mut'},'No '+title+' (or endpoint not present on this firmware).'),h('pre',{},r.raw||''));return;}
+  const cols=Object.keys(rows[0]).filter(k=>typeof rows[0][k]!='object');
+  const tbl=h('table',{},h('thead',{},h('tr',{},...cols.map(c=>h('th',{},lbl(c))))),h('tbody'));
+  rows.forEach(row=>tbl.querySelector('tbody').append(h('tr',{},...cols.map(c=>h('td',{},String(row[c]??'—'))))));
+  p.append(tbl);}
+
+async function dmDmzFw(p){for(const[t,ep]of[['DMZ','/user/getDmzList'],['Firewall','/user/getFirewallList']]){
+  p.append(h('h2',{style:'margin-top:14px'},t));const r=await dmGet(ep);let rows=r.j;
+  if(rows&&!Array.isArray(rows))rows=rows.list||rows.data||[];
+  if(Array.isArray(rows)&&rows.length){const cols=Object.keys(rows[0]).filter(k=>typeof rows[0][k]!='object');
+    const tbl=h('table',{},h('thead',{},h('tr',{},...cols.map(c=>h('th',{},lbl(c))))),h('tbody'));
+    rows.forEach(row=>tbl.querySelector('tbody').append(h('tr',{},...cols.map(c=>h('td',{},String(row[c]??'—'))))));p.append(tbl);}
+  else p.append(h('p',{class:'mut'},'None configured.'));}}
+
+async function dmBlack(p){const r=await dmGet('/user/getBlackList');
+  p.append(h('pre',{},r.raw||'no data'),
+    h('label',{},'Set black/white list (raw value)'),h('input',{id:'bl',style:'width:100%'}),
+    h('button',{class:'btn',style:'margin-top:8px',onclick:async()=>{if(!confirm('Apply list?'))return;
+      const r=await dmPost('/user/setBlackList',{list:$('#bl').value});alert('HTTP '+r.status);}},'Apply'));}
+
+async function dmFirmware(p){
+  const di=await dmGet('/api/device-info');
+  p.append(h('p',{class:'mut'},'Current firmware & device info.'));
+  if(di.ok)p.append(renderData(di.j));else p.append(h('p',{class:'bad'},di.err||'could not read device info'));
+  // baseband via adb (if connected)
+  const bb=await post('/api/adb/shell',{cmd:'getprop gsm.version.baseband'});
+  if(bb.out&&bb.out.trim())p.append(h('div',{class:'kv',style:'margin-top:10px'},h('div',{class:'k'},'Modem baseband'),h('div',{class:'v',style:'font-size:14px'},bb.out.trim())));
+  p.append(h('div',{class:'card',style:'margin-top:14px'},h('h2',{},'Updating firmware'),
+    h('p',{class:'mut'},'This device exposes no local “check for update” API — updates run through the device’s own Firmware Update action (portal/touchscreen) or Acer’s service tool (SP Flash Tool). There is no safe way to push a firmware update from this dashboard, so it only reports the current version.')));
+}
+async function dmAdmin(p){const ps=['password','newpwd'];
+  p.append(h('p',{class:'mut'},'Change the device admin password.'));
+  const g=h('div',{class:'grid'});ps.forEach(x=>g.append(h('div',{},h('label',{},x=='password'?'Current password':'New password'),h('input',{id:'ad_'+x,type:'password'}))));
+  p.append(g,h('button',{class:'btn',style:'margin-top:10px',onclick:async()=>{if(!confirm('Change admin password?'))return;
+    const params={};ps.forEach(x=>params[x]=$('#ad_'+x).value);const r=await dmPost('/user/modipwd',params);alert('HTTP '+r.status+'\n'+(r.raw||'').slice(0,160));}},'Change password'));
+  const g2=await dmGet('/user/getGatewayIp');p.append(h('div',{class:'kv',style:'margin-top:14px'},h('div',{class:'k'},'Gateway IP'),h('div',{class:'v'},typeof g2.j=='object'?JSON.stringify(g2.j):String(g2.j??g2.raw??'—'))));}
+
+async function dmSystem(p){p.append(h('p',{class:'mut'},'Android-level device settings (via ADB). Full list and raw editor are on the “All Settings” tab.'));
+  const fr=await api('/api/settings/friendly');
+  if(fr.error){p.append(h('p',{class:'bad'},'ADB device not connected — plug in the M4 for these.'));return;}
+  (fr.groups||[]).forEach(g=>{const c=h('div',{class:'card',style:'margin-top:10px'},h('h2',{},g.name));
+    g.items.forEach(it=>c.append(h('div',{class:'row',style:'justify-content:space-between;border-bottom:1px solid var(--line);padding:8px 0'},
+      h('div',{},it.label,it.desc?h('div',{class:'mut',style:'font-size:11px'},it.desc):''),friendlyControl(it))));
+    p.append(c);});}
+
+function dmEngineer(p){p.append(h('p',{class:'mut'},'Radio engineering screens (ADB + EngineerMode). SA/NSA toggle, band mode, operator lock.'),
+  h('div',{class:'row'},
+    h('button',{class:'btn sec',onclick:async()=>{const r=await post('/api/em/macro',{name:'nr_configure'});dmShot(p,r.shot);}},'NR Configure (SA/NSA)'),
+    h('button',{class:'btn sec',onclick:async()=>{const r=await post('/api/em/macro',{name:'network_selecting'});dmShot(p,r.shot);}},'Network Selecting'),
+    h('button',{class:'btn sec',onclick:async()=>{const r=await post('/api/em/macro',{name:'band_mode'});dmShot(p,r.shot);}},'Band Mode')),
+  h('div',{style:'margin-top:12px'},h('img',{id:'dmshot',style:'width:320px;max-width:100%;border:1px solid var(--line);border-radius:8px;image-rendering:pixelated;background:#000'})),
+  h('p',{class:'mut',style:'font-size:12px'},'Click the image to tap that point on the device.'));
+  const img=$('#dmshot');if(img)img.addEventListener('click',async ev=>{const r=ev.target.getBoundingClientRect();
+    const x=Math.round((ev.clientX-r.left)/r.width*320),y=Math.round((ev.clientY-r.top)/r.height*240);
+    const res=await post('/api/tap',{x,y});dmShot(p,res.shot);});}
+function dmShot(p,u){const img=$('#dmshot');if(img&&u)img.src=u;}
+function fmt(body,status){try{return '('+status+')\n'+JSON.stringify(JSON.parse(body),null,2);}catch{return '('+status+')\n'+(body||'');}}
+
+function render(){renderNav();const m=$('#main');m.innerHTML='';
+  if(tab=='Dashboard')viewDashboard(m);
+  else if(tab=='Device Menu')viewDeviceMenu(m);
+  else if(tab=='Cellular / 5G')viewCellular(m);
+  else if(tab=='All Settings')viewSettings(m);
+  else if(tab=='WiFi & APN')viewWifi(m);
+  else if(tab=='VPN / Firewall')viewVpn(m);
+  else viewRaw(m);}
+render();
+</script>
+</body>
+</html>

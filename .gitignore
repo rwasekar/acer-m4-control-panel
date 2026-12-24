@@ -1,0 +1,7 @@
+.venv/
+dist/
+*.zip
+__pycache__/
+*.pyc
+static/_shot.png
+.DS_Store
