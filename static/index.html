@@ -5,23 +5,28 @@
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>M4 Control Panel</title>
 <style>
+  /* ---- theme tokens: dark panel palette + status colours (ok/warn/bad) ---- */
   :root{--bg:#0f1115;--panel:#181b22;--panel2:#1f232c;--line:#2a2f3a;--fg:#e6e9ef;
         --mut:#9aa3b2;--acc:#35b3ff;--ok:#49d17a;--warn:#f0b24a;--bad:#f0675c;}
   *{box-sizing:border-box}
   body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
        background:var(--bg);color:var(--fg)}
+  /* header: title + connection badge + clock */
   header{display:flex;align-items:center;gap:14px;padding:12px 18px;border-bottom:1px solid var(--line);
          background:var(--panel)}
   header h1{font-size:15px;margin:0;font-weight:600}
   .dev{font-size:12px;color:var(--mut)}
   .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bad);margin-right:5px}
   .dot.on{background:var(--ok)}
+  /* nav: tab buttons */
   nav{display:flex;gap:4px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
   nav button{background:none;border:0;color:var(--mut);padding:7px 13px;border-radius:7px;cursor:pointer;font-size:13px}
   nav button.active{background:var(--panel2);color:var(--fg)}
   main{padding:18px;max-width:1100px;margin:0 auto}
+  /* card: the standard panel container */
   .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
   .card h2{margin:0 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
+  /* kv grid: key/value tiles used across the dashboard */
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
   .kv{background:var(--panel2);border-radius:8px;padding:10px 12px}
   .kv .k{font-size:11px;color:var(--mut);text-transform:uppercase}
@@ -29,19 +34,23 @@
   table{width:100%;border-collapse:collapse;font-size:12.5px}
   th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
   th{color:var(--mut);font-weight:500}
+  /* tag pills: colour-code radio tech (SA green / NSA blue / 4G amber) */
   .tag{padding:1px 7px;border-radius:5px;font-size:11px;font-weight:600}
   .t-sa{background:#16432a;color:var(--ok)} .t-nsa{background:#143a52;color:var(--acc)}
   .t-4g{background:#3a3320;color:var(--warn)}
+  /* buttons: primary / secondary / danger */
   button.btn{background:var(--acc);border:0;color:#042030;font-weight:600;padding:8px 14px;border-radius:8px;cursor:pointer}
   button.btn.sec{background:var(--panel2);color:var(--fg);border:1px solid var(--line)}
   button.btn.danger{background:var(--bad);color:#2a0b08}
   input,select{background:var(--panel2);border:1px solid var(--line);color:var(--fg);padding:7px 9px;border-radius:7px;font-size:13px}
   label{display:block;font-size:12px;color:var(--mut);margin:8px 0 3px}
   pre{background:#0b0d11;border:1px solid var(--line);border-radius:8px;padding:11px;overflow:auto;font-size:12px;max-height:340px}
+  /* device screenshot: rendered pixelated at native 320px width */
   img#shot{width:320px;max-width:100%;border:1px solid var(--line);border-radius:8px;image-rendering:pixelated;background:#000}
   .row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
   .mut{color:var(--mut)} .ok{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad)}
   .pill{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;border:1px solid var(--line)}
+  /* .sw: iOS-style toggle switch used for boolean settings */
   .sw{display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none}
   .sw .track{width:44px;height:25px;border-radius:13px;background:#3a3f4b;position:relative;transition:background .15s}
   .sw.on .track{background:var(--ok)}
@@ -62,28 +71,50 @@
 <main id="main"></main>
 
 <script>
-const $=(s,e=document)=>e.querySelector(s); const h=(t,a={},...k)=>{const e=document.createElement(t);
+// ============================================================================
+// Tiny DOM + fetch helpers
+// ============================================================================
+// $  : querySelector shorthand (optionally scoped to an element).
+const $=(s,e=document)=>e.querySelector(s);
+// h  : hyperscript element builder. h(tag, attrs, ...children).
+//      - buttons default to type="button" so they never submit/scroll the page
+//      - 'class'/'html' are special-cased; 'onX' attrs attach event listeners
+//      - children may be nodes or strings
+const h=(t,a={},...k)=>{const e=document.createElement(t);
   if(t=='button'&&!('type'in a))e.type='button';
   for(const[x,y]of Object.entries(a)){if(x=='class')e.className=y;else if(x=='html')e.innerHTML=y;
   else if(x.startsWith('on'))e.addEventListener(x.slice(2),y);else e.setAttribute(x,y);}
   k.flat().forEach(c=>e.append(c&&c.nodeType?c:document.createTextNode(c??'')));return e;};
+// api : GET (or custom) fetch that always resolves to parsed JSON ({} on non-JSON).
 const api=async(u,o)=>{const r=await fetch(u,o);try{return await r.json()}catch{return{}}};
+// post: JSON POST helper.
 const post=(u,b)=>api(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b||{})});
 
+// ============================================================================
+// Tab shell
+// ============================================================================
 const TABS=['Dashboard','Device Menu','Cellular / 5G','All Settings','WiFi & APN','VPN / Firewall','Raw console'];
 let tab='Dashboard';
+// renderNav: (re)draw the tab bar, highlighting the active tab.
 function renderNav(){const n=$('#nav');n.innerHTML='';TABS.forEach(t=>n.append(
   h('button',{class:t==tab?'active':'',onclick:()=>{tab=t;render();}},t)));}
 
+// pollDevice: refresh the header connection badge (serial + green/red dot).
 async function pollDevice(){const d=await api('/api/devices');
   $('#dev').textContent=d.serial||'no device';$('#dot').className='dot'+(d.serial?' on':'');}
-setInterval(()=>{$('#clock').textContent=new Date().toLocaleTimeString()},1000);
-setInterval(pollDevice,4000);pollDevice();
+setInterval(()=>{$('#clock').textContent=new Date().toLocaleTimeString()},1000);   // live clock
+setInterval(pollDevice,4000);pollDevice();                                         // poll device every 4s
 
+// techTag: render a radio-tech value as a colour-coded pill (SA/NSA/4G).
 function techTag(t){let c='t-4g';if(t&&t.includes('SA'))c='t-sa';else if(t&&t.includes('NSA'))c='t-nsa';
   return h('span',{class:'tag '+c},t||'?');}
 
-// ---------------- Dashboard ----------------
+// ============================================================================
+// Dashboard tab — self-test, live status tiles, live monitor table
+// ============================================================================
+// viewDashboard: build the Dashboard — a self-test card (from /api/health), a
+// live status grid (operator/tech/band/signal/SIM + carrier SA policy), and the
+// live monitor table with a start/stop button.
 async function viewDashboard(m){
   // self-test card — tells us exactly what's working
   const hc=h('div',{class:'card'},h('h2',{},'Self-test'),h('div',{class:'grid',id:'health'},'running…'));
@@ -115,16 +146,23 @@ async function viewDashboard(m){
   m.append(mt); refreshMon();
 }
 let monTimer=null;
+// toggleMon: start or stop the background monitor and the 3s UI refresh timer.
 async function toggleMon(){const r=await api('/api/monitor/rows');
   if(r.on){await post('/api/monitor/stop');$('#monbtn').textContent='Start monitor';clearInterval(monTimer);}
   else{await post('/api/monitor/start');$('#monbtn').textContent='Stop monitor';monTimer=setInterval(refreshMon,3000);}}
+// refreshMon: pull the latest monitor rows and redraw the table (newest first).
 async function refreshMon(){const b=$('#monbody');if(!b)return;const r=await api('/api/monitor/rows');
   b.innerHTML='';r.rows.slice().reverse().forEach(s=>b.append(h('tr',{},
     h('td',{},s.t||''),h('td',{},s.operator),h('td',{},techTag(s.tech)),h('td',{},s.band),
     h('td',{},s.bw||''),h('td',{},s.rsrp||''),h('td',{},s.sinr||''))));
   if($('#monbtn'))$('#monbtn').textContent=r.on?'Stop monitor':'Start monitor';}
 
-// ---------------- Cellular / 5G (EngineerMode) ----------------
+// ============================================================================
+// Cellular / 5G tab — EngineerMode SA/NSA + click-to-tap screen mirror
+// ============================================================================
+// viewCellular: build the EngineerMode controls — open NR Configure, refresh
+// the screenshot, the confirmed SA-toggle, quick-screen macros, and a live
+// device-screen image you can click to tap exact points.
 async function viewCellular(m){
   m.append(h('div',{class:'card'},h('h2',{},'5G mode (EngineerMode · NR Configure)'),
     h('p',{class:'mut'},'Reads/sets the modem SA/NSA switch (AT+E5GOPT) through the device’s own engineering screen. SA+NSA is additive and reversible. A change needs a reboot. No IMEI/RF commands are ever sent.'),
@@ -134,6 +172,7 @@ async function viewCellular(m){
       h('button',{class:'btn danger',onclick:async()=>{if(!confirm('Flip the SA switch on the NR Configure screen? This sends AT+E5GOPT and needs a reboot to apply. Make sure the SA toggle is visible first.'))return;const r=await post('/api/nr/toggle_sa');showShot(r.shot);alert(r.note||'Done — reboot to apply.');}},'Toggle SA switch')),
     h('div',{style:'margin-top:12px'},h('img',{id:'shot',src:'/_shot.png?x='+Date.now(),alt:'device screen'})),
     h('p',{class:'mut',id:'tapHint'},'Tip: click on the device image to tap that point (for navigating the tiny screen).')));
+  // click-to-tap: map the click position on the image back to device pixels (320x240) and tap there
   $('#shot').addEventListener('click',async ev=>{const r=ev.target.getBoundingClientRect();
     const x=Math.round((ev.clientX-r.left)/r.width*320), y=Math.round((ev.clientY-r.top)/r.height*240);
     const res=await post('/api/tap',{x,y});showShot(res.shot);});
@@ -144,10 +183,15 @@ async function viewCellular(m){
       h('button',{class:'btn sec',onclick:async()=>{const r=await post('/api/em/macro',{name:'network_selecting'});showShot(r.shot);}},'Network Selecting (operator / RAT)'),
       h('button',{class:'btn sec',onclick:async()=>{const r=await post('/api/em/macro',{name:'band_mode'});showShot(r.shot);}},'Band Mode'))));
 }
+// showShot: point the #shot image at a new screenshot URL.
 function showShot(u){if(u)$('#shot').src=u.startsWith('/')?u:u;}
 
-// ---------------- WiFi & APN (web API) ----------------
+// ============================================================================
+// WiFi & APN tab — web admin login gate + hotspot/APN forms
+// ============================================================================
 let webReady=false;
+// ensureWeb: show the admin-login card until logged in. Returns true when the
+// web API is ready, false (and renders the login form) when it isn't.
 async function ensureWeb(m){
   if(webReady)return true;
   const card=h('div',{class:'card'},h('h2',{},'Connect to device admin'),
@@ -161,6 +205,7 @@ async function ensureWeb(m){
         else alert('Login failed ('+(r.status||'')+').\n'+((r.body||r.error||'').slice(0,160))+'\n\nTip: if this shows a 404/HTML, the URL is wrong — try http://192.168.76.1:8080 or your gateway IP on :8080.');}},'Connect')));
   m.append(card);return false;
 }
+// viewWifi: web-admin status reads + hotspot and Add-APN write forms.
 async function viewWifi(m){ if(!await ensureWeb(m))return;
   const cat=await api('/api/web/catalog');
   // reads
@@ -187,6 +232,7 @@ async function viewWifi(m){ if(!await ensureWeb(m))return;
     const r=await post('/api/web/post',{ep:'/user/addApn',params});alert('HTTP '+r.status+'\n'+(r.body||'').slice(0,300));}},'Add APN')));
   m.append(af);
 }
+// viewVpn: web-admin VPN / firewall / DMZ list viewer.
 async function viewVpn(m){ if(!await ensureWeb(m))return;
   const show=async(ep,title)=>{const out=$('#vpnout');out.innerHTML='';const r=await webRead(ep);
     out.append(h('h2',{},title),r.ok?renderData(r.j):h('p',{class:'bad'},r.err||'error'));};
@@ -197,7 +243,11 @@ async function viewVpn(m){ if(!await ensureWeb(m))return;
       h('button',{class:'btn sec',onclick:()=>show('/user/getDmzList','DMZ rules')},'List DMZ')),
     h('div',{id:'vpnout',style:'margin-top:12px'},'')));
 }
-// ---------------- Raw console ----------------
+// ============================================================================
+// Raw console tab — free-form ADB shell + web API, with reference tables
+// ============================================================================
+// viewRaw: build the ADB shell runner + documented command table, and the raw
+// Web API caller + documented endpoint table. "Use" buttons prefill the inputs.
 async function viewRaw(m){
   const cat=await api('/api/console/catalog');
   // ADB
@@ -235,6 +285,8 @@ async function viewRaw(m){
     h('p',{class:'mut',style:'font-size:12px'},'Needs admin login first (any Web tab). GET reads, POST writes.'),wtbl);
   m.append(wcard);
 }
+// sendWeb: run the Raw Web API caller — GET via webRead, POST with parsed k=v
+// params — show the prettified data plus a collapsible raw response.
 async function sendWeb(){const ep=$('#wep').value, out=$('#wout'); out.innerHTML='';
   let body,status;
   if($('#wmeth').value=='GET'){const r=await webRead(ep);body=r.raw;status=r.status;
@@ -244,14 +296,20 @@ async function sendWeb(){const ep=$('#wep').value, out=$('#wout'); out.innerHTML
     out.append(renderData(unwrap(jget(r.body))??r.body));}
   out.append(h('details',{style:'margin-top:8px'},h('summary',{class:'mut',style:'cursor:pointer;font-size:12px'},'Raw response ('+status+')'),
     h('pre',{style:'margin-top:6px'},body||'')));}
-// ---------------- All Settings (friendly + raw) ----------------
+// ============================================================================
+// All Settings tab — friendly typed controls + advanced raw editor
+// ============================================================================
 let setNs='global', setCache={}, rawOpen=false;
+// putSetting: write a setting via the API, first confirming if the item carries
+// a `warn`. Shows any server note. Returns true if the write was attempted.
 async function putSetting(it, val){
   if(it.warn && !confirm(it.warn+'\n\nContinue setting '+it.label+' → '+val+' ?'))return false;
   const res=await post('/api/settings/put',{ns:it.ns,key:it.key,val:String(val)});
   if(res&&res.note)alert(res.note);
   return true;
 }
+// friendlyControl: build the right input widget for a settings item by type —
+// ro=pill, bool=toggle switch (updates in place), enum=dropdown, int/text=input+Save.
 function friendlyControl(it){
   const v=(it.val==null||it.val==='null')?'':String(it.val);
   if(it.type==='ro') return h('span',{class:'pill'},v||'—');
@@ -270,6 +328,8 @@ function friendlyControl(it){
   const inp=h('input',{value:v,style:'width:140px'});
   return h('span',{},inp,' ',h('button',{class:'btn sec',onclick:async()=>{if(await putSetting(it,inp.value))render();}},'Save'));
 }
+// viewSettings: render the curated friendly groups, then an Advanced section
+// that lists every raw key=value in the chosen namespace with a filter box.
 async function viewSettings(m){
   const fr=await api('/api/settings/friendly');
   (fr.groups||[]).forEach(g=>{
@@ -298,6 +358,8 @@ async function viewSettings(m){
   m.append(adv);
   if(rawOpen)drawSettings();
 }
+// drawSettings: (re)fill the raw settings table from setCache, applying the
+// filter box, with a per-row editable value + Save (confirmed).
 function drawSettings(){const b=$('#sbody');if(!b)return;const f=($('#sfind')?.value||'').toLowerCase();
   b.innerHTML='';Object.entries(setCache).sort().forEach(([k,v])=>{
     if(f&&!k.toLowerCase().includes(f)&&!(v||'').toLowerCase().includes(f))return;
@@ -310,20 +372,28 @@ function drawSettings(){const b=$('#sbody');if(!b)return;const f=($('#sfind')?.v
         setCache[k]=res.new;inp.value=res.new;if(res.note)alert(res.note);}},'Save'))));
   });}
 
-// ---------------- Device Menu (portal-style, full-function) ----------------
+// ============================================================================
+// Device Menu tab — portal-style sections (full-function)
+// ============================================================================
 const DM_SECTIONS=['Network Status','SIM','WiFi','APN Profile','eSIM Profile','VPN','DMZ & Firewall','WhiteList / BlackList','Firmware','Admin','System (Android)','5G / EngineerMode'];
 let dmSel='Network Status';
+// jget: parse a JSON string, or null if it isn't JSON.
 function jget(body){try{return JSON.parse(body);}catch{return null;}}
+// unwrap: peel AndServer's common envelope ({code,data}/{result}/{list}) to the payload.
 function unwrap(j){ // AndServer often wraps as {code,data} / {result}
   if(j&&typeof j=='object'){ if('data'in j)return j.data; if('result'in j)return j.result; if('list'in j)return j.list; }
   return j;
 }
+// NICE: map raw field keys to human labels for the pretty renderer.
 const NICE={my_number:'My Number',number:'My Number',network_name:'Network Name',operator:'Operator',
   network_type:'Network Type',rsrp:'RSRP',rssi:'RSSI',sinr:'SINR',band:'Band',cellid:'Cell ID',cell_id:'Cell ID',
   profilename:'Profile Name',name:'Profile Name',apn:'APN',iptype:'IP Type',ip_type:'IP Type',user:'Username',
   username:'Username',protocol:'Protocol',type:'Type',ssid:'SSID',security:'Security'};
+// lbl: friendly label for a key — NICE override, else Title-Case the key.
 function lbl(k){return NICE[k]||k.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase());}
 
+// viewDeviceMenu: build the portal layout — a left section list + a right panel
+// that drawSection() fills based on the selected section. Needs web login.
 async function viewDeviceMenu(m){
   if(!await ensureWeb(m))return;
   const wrap=h('div',{class:'row',style:'align-items:flex-start;gap:16px'});
@@ -334,6 +404,9 @@ async function viewDeviceMenu(m){
   wrap.append(side,panel);m.append(wrap);
   drawSection();
 }
+// webRead: GET a web endpoint, auto-retrying as POST on HTTP/JSON 405
+// ("method not supported"), then unwrap the envelope. Returns
+// {j:payload, raw:body, status, ok, err}.
 async function webRead(ep){ // GET, auto-retry POST on 405; unwrap {data}
   let r=await api('/api/web/get?ep='+encodeURIComponent(ep));
   let j=jget(r.body);
@@ -343,8 +416,10 @@ async function webRead(ep){ // GET, auto-retry POST on 405; unwrap {data}
   const ok=!(j&&j.isSuccess===false);
   return {j:unwrap(j),raw:r.body,status:r.status,ok,err:(j&&j.errorMsg)||''};
 }
+// dmGet: alias for webRead, used by Device Menu sections.
 async function dmGet(ep){return webRead(ep);}
-// Universal pretty renderer: object -> card grid + nested tables; array -> table
+// renderData: universal pretty-printer — object -> kv card grid + nested tables;
+// array of objects -> table; array of scalars -> pill list; scalar -> text.
 function renderData(obj){
   if(obj==null||obj==='') return h('p',{class:'mut'},'—');
   if(Array.isArray(obj)){
@@ -367,8 +442,10 @@ function renderData(obj){
   }
   return h('div',{},String(obj));
 }
+// dmPost: POST to a web endpoint and return {j:unwrapped, raw, status}.
 async function dmPost(ep,params){const r=await post('/api/web/post',{ep,params});return {j:unwrap(jget(r.body)),raw:r.body,status:r.status};}
 
+// drawSection: render the selected Device Menu section into #dmp.
 async function drawSection(){const p=$('#dmp');if(!p)return;p.innerHTML='';const s=dmSel;
   p.append(h('h2',{},s));
   if(s=='Network Status') return dmNetwork(p);
@@ -384,15 +461,18 @@ async function drawSection(){const p=$('#dmp');if(!p)return;p.innerHTML='';const
   if(s=='System (Android)') return dmSystem(p);
   if(s=='5G / EngineerMode') return dmEngineer(p);
 }
+// cardGrid: render an object's scalar fields as a grid of kv tiles (skips nested objects).
 function cardGrid(obj){const g=h('div',{class:'grid'});
   Object.entries(obj||{}).forEach(([k,v])=>{if(v&&typeof v=='object')return;
     g.append(h('div',{class:'kv'},h('div',{class:'k'},lbl(k)),h('div',{class:'v'},String(v??'—'))));});
   return g;}
 
+// dmNetwork: Network Status section — live network status + refresh.
 async function dmNetwork(p){const r=await dmGet('/user/getNetworkStatus');
   p.append(renderData(r.j));
   p.append(h('button',{class:'btn sec',style:'margin-top:12px',onclick:()=>drawSection()},'Refresh'));}
 
+// dmSim: SIM section — SIM type plus has-SIM and SIMO status tiles.
 async function dmSim(p){
   const st=await dmGet('/user/getSimType');
   if(st.j&&typeof st.j=='object')p.append(cardGrid(st.j));
@@ -401,6 +481,7 @@ async function dmSim(p){
   const so=await dmGet('/user/showSimo');extra['SIMO']=typeof so.j=='object'?JSON.stringify(so.j):so.j;
   p.append(cardGrid(extra));}
 
+// dmWifi: WiFi section — editable hotspot fields (from current config) + Apply.
 async function dmWifi(p){const r=await dmGet('/user/gethotspot');const d=r.j||{};
   const fields=Object.keys(d).length?d:{ssid:'',password:'',security2g:'',ssid5g:'',password5g:''};
   const g=h('div',{class:'grid'});
@@ -411,10 +492,12 @@ async function dmWifi(p){const r=await dmGet('/user/gethotspot');const d=r.j||{}
     const params={};Object.keys(fields).forEach(k=>{const el=$('#wf_'+k);if(el&&el.value!=='')params[k]=el.value;});
     const r=await dmPost('/user/setHotspot',params);alert('HTTP '+r.status+'\n'+(r.raw||'').slice(0,200));}},'Apply WiFi')));}
 
+// dmApn: APN Profile section — a table of profiles with set-active (●), Delete,
+// plus Add APN and Restore defaults.
 async function dmApn(p){const r=await dmGet('/user/getApnList');let rows=r.j;
   if(rows&&!Array.isArray(rows)&&Array.isArray(rows.apnList))rows=rows.apnList;
   if(!Array.isArray(rows)){p.append(h('pre',{},r.raw||'no data'));return;}
-  const keyOf=row=>row.key??row.id??row.index??row.profilename??row.name;
+  const keyOf=row=>row.key??row.id??row.index??row.profilename??row.name;   // best available row key
   const cols=rows.length?Object.keys(rows[0]).filter(k=>typeof rows[0][k]!='object'):[];
   const tbl=h('table',{},h('thead',{},h('tr',{},h('th',{},'Active'),...cols.map(c=>h('th',{},lbl(c))),h('th',{},'Actions'))),h('tbody'));
   rows.forEach(row=>{const k=keyOf(row);
@@ -429,6 +512,7 @@ async function dmApn(p){const r=await dmGet('/user/getApnList');let rows=r.j;
     h('button',{class:'btn',onclick:()=>apnAddForm(p)},'+ Add APN'),
     h('button',{class:'btn sec',onclick:async()=>{if(!confirm('Restore default APN profiles?'))return;
       const r=await dmPost('/user/apnRestore',{});alert('Restore: HTTP '+r.status);drawSection();}},'Restore')));}
+// apnAddForm: render the Add-APN form (profilename/apn/type/protocol/iptype/user/password) + Create.
 function apnAddForm(p){const ps=['profilename','apn','type','protocol','iptype','user','password'];
   const g=h('div',{class:'grid'});ps.forEach(x=>g.append(h('div',{},h('label',{},lbl(x)),h('input',{id:'na_'+x}))));
   const box=h('div',{class:'card',style:'margin-top:12px'},h('h2',{},'Add APN'),g,
@@ -436,6 +520,7 @@ function apnAddForm(p){const ps=['profilename','apn','type','protocol','iptype',
       const r=await dmPost('/user/addApn',params);alert('Add APN: HTTP '+r.status+'\n'+(r.raw||'').slice(0,160));drawSection();}},'Create'));
   p.append(box);}
 
+// dmList: generic list section — fetch `ep`, normalise to an array, render a table.
 async function dmList(p,ep,title){const r=await dmGet(ep);let rows=r.j;
   if(rows&&!Array.isArray(rows))rows=rows.list||rows.data||[];
   if(!Array.isArray(rows)||!rows.length){p.append(h('p',{class:'mut'},'No '+title+' (or endpoint not present on this firmware).'),h('pre',{},r.raw||''));return;}
@@ -444,6 +529,7 @@ async function dmList(p,ep,title){const r=await dmGet(ep);let rows=r.j;
   rows.forEach(row=>tbl.querySelector('tbody').append(h('tr',{},...cols.map(c=>h('td',{},String(row[c]??'—'))))));
   p.append(tbl);}
 
+// dmDmzFw: DMZ & Firewall section — render both rule lists as tables.
 async function dmDmzFw(p){for(const[t,ep]of[['DMZ','/user/getDmzList'],['Firewall','/user/getFirewallList']]){
   p.append(h('h2',{style:'margin-top:14px'},t));const r=await dmGet(ep);let rows=r.j;
   if(rows&&!Array.isArray(rows))rows=rows.list||rows.data||[];
@@ -452,12 +538,15 @@ async function dmDmzFw(p){for(const[t,ep]of[['DMZ','/user/getDmzList'],['Firewal
     rows.forEach(row=>tbl.querySelector('tbody').append(h('tr',{},...cols.map(c=>h('td',{},String(row[c]??'—'))))));p.append(tbl);}
   else p.append(h('p',{class:'mut'},'None configured.'));}}
 
+// dmBlack: WhiteList/BlackList section — show current list + raw set field.
 async function dmBlack(p){const r=await dmGet('/user/getBlackList');
   p.append(h('pre',{},r.raw||'no data'),
     h('label',{},'Set black/white list (raw value)'),h('input',{id:'bl',style:'width:100%'}),
     h('button',{class:'btn',style:'margin-top:8px',onclick:async()=>{if(!confirm('Apply list?'))return;
       const r=await dmPost('/user/setBlackList',{list:$('#bl').value});alert('HTTP '+r.status);}},'Apply'));}
 
+// dmFirmware: Firmware section — show device-info + modem baseband (via ADB),
+// and explain that there's no safe in-dashboard update path (version only).
 async function dmFirmware(p){
   const di=await dmGet('/api/device-info');
   p.append(h('p',{class:'mut'},'Current firmware & device info.'));
@@ -468,6 +557,7 @@ async function dmFirmware(p){
   p.append(h('div',{class:'card',style:'margin-top:14px'},h('h2',{},'Updating firmware'),
     h('p',{class:'mut'},'This device exposes no local “check for update” API — updates run through the device’s own Firmware Update action (portal/touchscreen) or Acer’s service tool (SP Flash Tool). There is no safe way to push a firmware update from this dashboard, so it only reports the current version.')));
 }
+// dmAdmin: Admin section — change admin password form + gateway IP tile.
 async function dmAdmin(p){const ps=['password','newpwd'];
   p.append(h('p',{class:'mut'},'Change the device admin password.'));
   const g=h('div',{class:'grid'});ps.forEach(x=>g.append(h('div',{},h('label',{},x=='password'?'Current password':'New password'),h('input',{id:'ad_'+x,type:'password'}))));
@@ -475,6 +565,7 @@ async function dmAdmin(p){const ps=['password','newpwd'];
     const params={};ps.forEach(x=>params[x]=$('#ad_'+x).value);const r=await dmPost('/user/modipwd',params);alert('HTTP '+r.status+'\n'+(r.raw||'').slice(0,160));}},'Change password'));
   const g2=await dmGet('/user/getGatewayIp');p.append(h('div',{class:'kv',style:'margin-top:14px'},h('div',{class:'k'},'Gateway IP'),h('div',{class:'v'},typeof g2.j=='object'?JSON.stringify(g2.j):String(g2.j??g2.raw??'—'))));}
 
+// dmSystem: System (Android) section — the friendly settings groups inline (ADB).
 async function dmSystem(p){p.append(h('p',{class:'mut'},'Android-level device settings (via ADB). Full list and raw editor are on the “All Settings” tab.'));
   const fr=await api('/api/settings/friendly');
   if(fr.error){p.append(h('p',{class:'bad'},'ADB device not connected — plug in the M4 for these.'));return;}
@@ -483,6 +574,7 @@ async function dmSystem(p){p.append(h('p',{class:'mut'},'Android-level device se
       h('div',{},it.label,it.desc?h('div',{class:'mut',style:'font-size:11px'},it.desc):''),friendlyControl(it))));
     p.append(c);});}
 
+// dmEngineer: 5G / EngineerMode section — macro buttons + click-to-tap screen mirror.
 function dmEngineer(p){p.append(h('p',{class:'mut'},'Radio engineering screens (ADB + EngineerMode). SA/NSA toggle, band mode, operator lock.'),
   h('div',{class:'row'},
     h('button',{class:'btn sec',onclick:async()=>{const r=await post('/api/em/macro',{name:'nr_configure'});dmShot(p,r.shot);}},'NR Configure (SA/NSA)'),
@@ -493,9 +585,14 @@ function dmEngineer(p){p.append(h('p',{class:'mut'},'Radio engineering screens (
   const img=$('#dmshot');if(img)img.addEventListener('click',async ev=>{const r=ev.target.getBoundingClientRect();
     const x=Math.round((ev.clientX-r.left)/r.width*320),y=Math.round((ev.clientY-r.top)/r.height*240);
     const res=await post('/api/tap',{x,y});dmShot(p,res.shot);});}
+// dmShot: point the Device-Menu EngineerMode image (#dmshot) at a new screenshot.
 function dmShot(p,u){const img=$('#dmshot');if(img&&u)img.src=u;}
+// fmt: format a JSON body for display as "(status)\n<pretty json>" (falls back to raw text).
 function fmt(body,status){try{return '('+status+')\n'+JSON.stringify(JSON.parse(body),null,2);}catch{return '('+status+')\n'+(body||'');}}
 
+// ============================================================================
+// Router — swap the main panel to match the active tab
+// ============================================================================
 function render(){renderNav();const m=$('#main');m.innerHTML='';
   if(tab=='Dashboard')viewDashboard(m);
   else if(tab=='Device Menu')viewDeviceMenu(m);
